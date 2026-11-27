@@ -15,7 +15,7 @@ assert(sw.includes(`velitas-${pkg.version}`), 'Versión del caché incoherente')
 const assets = [...sw.matchAll(/'\.\/([^']*)'/g)].map(match => match[1]).filter(Boolean);
 for (const asset of assets) assert(existsSync(`dist/${asset}`), `Falta recurso sin conexión: ${asset}`);
 assert(sw.includes("'./'"), 'Falta el documento principal sin conexión');
-for (const file of ['app.js', 'domain.js', 'storage.js', 'styles.css', 'manifest.webmanifest']) {
+for (const file of ['app.js', 'domain.js', 'storage.js', 'calendar.js', 'styles.css', 'manifest.webmanifest']) {
   assert(assets.includes(file), `Recurso fuera del caché: ${file}`);
 }
 const html = readFileSync('dist/index.html', 'utf8');

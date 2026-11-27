@@ -1,4 +1,4 @@
-# Velitas 1.1.0
+# Velitas 1.2.0
 
 App web instalable para llevar los pedidos y costos de un taller de velas. En español, sin registro, sin servidor de datos y sin dependencias de ejecución.
 
@@ -16,7 +16,8 @@ Cada dispositivo mantiene sus propios pedidos. El enlace permite acceder a la ap
 
 ## Funciones
 
-- Crear y buscar pedidos por cliente, incluyendo nombres con tildes.
+- Crear y buscar pedidos por nombre del cliente, referencia de la vela o descripción, con o sin tildes.
+- Consultar el calendario mensual por fecha de entrega. Toca un día para ver sus pedidos y crear una orden con esa fecha. Los pedidos sin fecha se muestran por separado.
 - Filtrar y cambiar entre Cotizando, Ejecutando y Completado.
 - Editar descripción, cantidad, venta total, fecha de entrega y notas.
 - Añadir, editar y eliminar costos, con confirmación antes de borrar. Al añadir o editar un costo puedes elegir Por vela o Por lote. Los costos se guardan como totales del lote; al volver a editarlos, se muestra Por lote para evitar multiplicarlos de nuevo. Los pedidos y respaldos anteriores conservan sus importes.
@@ -57,4 +58,4 @@ GitHub Pages está disponible gratis para repositorios públicos. Esta edición 
 
 Los datos están en el almacenamiento local del origen web. Borrar ese almacenamiento o perder el dispositivo puede perder pedidos si no hay respaldo. La app no agrega analítica, publicidad, fuentes externas ni servicios de terceros. La infraestructura de alojamiento puede registrar visitas técnicas. Quien tenga el dispositivo desbloqueado puede ver sus pedidos y los respaldos contienen los datos de clientes en texto legible.
 
-Límites de validación: 100.000 velas por pedido, 500 conceptos por pedido, 10.000 pedidos y respaldo importado de hasta 5 MiB. La capacidad real de guardado depende del navegador; si se llena, se muestra el error y se conserva el estado previo. No se ha probado en un iPhone físico desde este equipo Windows.
+Límites de validación: 100.000 velas por pedido, 500 conceptos por pedido, 10.000 pedidos y respaldo de hasta 16 MiB. La capacidad real de guardado depende del navegador; si se llena, se muestra el error y se conserva el estado previo. No se ha probado en un iPhone físico desde este equipo Windows.

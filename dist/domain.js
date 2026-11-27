@@ -109,10 +109,22 @@ function validDate(value) {
     && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value;
 }
 
+function searchText(text) {
+  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+export function matchesOrder(order, query) {
+  const terms = searchText(query).trim().split(/\s+/).filter(Boolean);
+  const fields = [order.client, order.reference ?? '', order.description ?? ''].map(searchText);
+  return terms.every(term => fields.some(field => field.includes(term)));
+}
+
 export function validateOrder(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('El pedido no es válido.');
   const id = textField(value.id, 'Identificador', 100, true);
+  if (/[\uD800-\uDFFF]/u.test(id)) throw new Error('El identificador contiene caracteres no válidos.');
   const client = textField(value.client, 'Cliente', 100, true);
+  const reference = textField(value.reference, 'Referencia de la vela', 100);
   const description = textField(value.description, 'Descripción', 200);
   if (!Number.isSafeInteger(value.quantity) || value.quantity < 1 || value.quantity > 100_000) {
     throw new Error('Cantidad: escribe un entero entre 1 y 100.000.');
@@ -137,7 +149,7 @@ export function validateOrder(value) {
   const dueDate = textField(value.dueDate, 'Fecha de entrega', 10);
   if (dueDate && !validDate(dueDate)) throw new Error('La fecha de entrega no es válida.');
   const notes = textField(value.notes, 'Notas', 2000);
-  const order = { id, client, description, quantity: value.quantity, status: value.status,
+  const order = { id, client, reference, description, quantity: value.quantity, status: value.status,
     totalPrice, costs, createdAt, dueDate, notes };
   orderTotals(order);
   return order;

@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calculateEstimate, costForQuantity, moneyToCents, orderTotals, parseNumber, validateOrder } from '../dist/domain.js';
-import { exportBackup, importBackup, loadOrders, saveOrders, STORAGE_KEY } from '../dist/storage.js';
+import { calculateEstimate, costForQuantity, matchesOrder, moneyToCents, orderTotals, parseNumber, validateOrder } from '../dist/domain.js';
+import { exportBackup, importBackup, loadOrders, saveOrders, MAX_BACKUP_BYTES, STORAGE_KEY } from '../dist/storage.js';
 
 const estimate = (overrides = {}) => calculateEstimate({ quantity: '10', gramsPerUnit: '125',
   waxPricePerKg: '20000', transport: '5000', dye: '1000', fragrance: '3000', wick: '2000',
   molds: '4000', salePerUnit: '10000', ...overrides });
-const order = (overrides = {}) => ({ id: 'order-1', client: 'María', description: 'Velas de lavanda',
+const order = (overrides = {}) => ({ id: 'order-1', client: 'María', reference: '', description: 'Velas de lavanda',
   quantity: 10, status: 'cotizando', totalPrice: 10_000_000, costs: estimate().costs,
   createdAt: '2026-10-25T12:00:00.000Z', dueDate: '2026-11-01', notes: '', ...overrides });
 const memory = () => {
@@ -142,13 +142,42 @@ test('order validation normalizes text and rejects invalid dates, statuses, IDs 
   }
 });
 
+test('order links accept Unicode IDs and reject lone surrogates', () => {
+  const id = 'vela-\u{1F56F}';
+  assert.equal(decodeURIComponent(encodeURIComponent(validateOrder(order({ id })).id)), id);
+  for (const malformed of ['vela-\uD800', 'vela-\uDC00']) {
+    assert.throws(() => validateOrder(order({ id: malformed })), /identificador/);
+  }
+});
+
 test('persistence and backups roundtrip without losing cents or customer data', () => {
   const storage = memory();
   assert.deepEqual(loadOrders(storage), []);
-  const orders = [order({ costs: [{ id: 'one', label: 'Cera', amount: 29 }] })];
+  const orders = [order({ reference: 'LAV-01', costs: [{ id: 'one', label: 'Cera', amount: 29 }] })];
   saveOrders(orders, storage);
   assert.deepEqual(loadOrders(storage), orders);
   assert.deepEqual(importBackup(exportBackup(orders)), orders);
+});
+
+test('candle references are optional on existing orders and version 1 backups', () => {
+  const legacy = order();
+  delete legacy.reference;
+  const storage = memory();
+  storage.setItem(STORAGE_KEY, JSON.stringify([legacy]));
+  assert.deepEqual(loadOrders(storage), [order()]);
+  assert.deepEqual(importBackup(JSON.stringify({ app: 'velitas', version: 1, orders: [legacy] })), [order()]);
+  assert.equal(validateOrder(order({ reference: '  ÁMBAR-12  ' })).reference, 'ÁMBAR-12');
+  assert.throws(() => validateOrder(order({ reference: 'x'.repeat(101) })), /Referencia/);
+  assert.throws(() => validateOrder(order({ reference: 12 })), /Referencia/);
+});
+
+test('order search handles case, accents, partial references, and legacy descriptions', () => {
+  const item = order({ client: 'María José Pérez', reference: 'ÁMBAR-12' });
+  for (const query of ['  JOSE   maria ', 'peREZ', 'ambar-12', 'ambar 12', 'maria bar-1', '  ']) {
+    assert.equal(matchesOrder(item, query), true, query);
+  }
+  assert.equal(matchesOrder(item, 'maria lavanda 999'), false);
+  assert.equal(matchesOrder({ client: 'María', description: 'Vela lavanda LV-004' }, 'lavanda 004'), true);
 });
 
 test('corrupt data and storage failures stay visible and are never silently replaced', () => {
@@ -166,7 +195,21 @@ test('backup import rejects wrong versions, broken orders, duplicates and oversi
     JSON.stringify({ app: 'velitas', version: 2, orders: [] }),
     JSON.stringify({ app: 'velitas', version: 1, orders: [order({ totalPrice: -1 })] }),
     JSON.stringify({ app: 'velitas', version: 1, orders: [order(), order()] }),
-    ' '.repeat(5 * 1024 * 1024 + 1)]) {
+    ' '.repeat(MAX_BACKUP_BYTES + 1)]) {
     assert.throws(() => importBackup(input));
   }
+});
+
+test('large legacy backups and new exports restore, while export enforces the import limit', () => {
+  const notes = '界'.repeat(1998) + '\n字';
+  const manyOrders = count => Array.from({ length: count }, (_, index) =>
+    order({ id: `order-${index}`, notes, costs: [] }));
+  const orders = manyOrders(900);
+  const legacy = JSON.stringify({ app: 'velitas', version: 1, orders }, null, 2);
+  assert(Buffer.byteLength(legacy) > 5 * 1024 * 1024);
+  assert.deepEqual(importBackup(legacy), orders);
+  const exported = exportBackup(orders);
+  assert(Buffer.byteLength(exported) < Buffer.byteLength(legacy));
+  assert.deepEqual(importBackup(exported), orders);
+  assert.throws(() => exportBackup(manyOrders(2800)), /16 MiB/);
 });

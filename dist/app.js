@@ -1,8 +1,10 @@
-import { STATUS_LABELS, parseNumber, moneyToCents, costForQuantity, calculateEstimate, orderTotals, validateOrder } from './domain.js';
-import { STORAGE_KEY, loadOrders, saveOrders, exportBackup, importBackup } from './storage.js';
+import { STATUS_LABELS, parseNumber, moneyToCents, costForQuantity, calculateEstimate, orderTotals, validateOrder, matchesOrder } from './domain.js';
+import { STORAGE_KEY, MAX_BACKUP_BYTES, loadOrders, saveOrders, exportBackup, importBackup } from './storage.js';
+import { dateKey, moveMonth, calendarMonth } from './calendar.js';
 
 const paths = {
   orders: '<rect x="4" y="5" width="16" height="16" rx="3"/><path d="M9 5V3h6v2M8 11h8M8 15h5"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-14 5h2m3 0h2m3 0h1"/>',
   calculator: '<rect x="5" y="3" width="14" height="19" rx="3"/><path d="M8 7h8M8 11h1m3 0h1m3 0h.1M8 15h1m3 0h1m3 0h.1M8 18h1m3 0h1m3 0h.1"/>',
   sparkles: '<path d="m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3ZM20 2v4m-2-2h4"/>',
   shield: '<path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m8 12 3 3 5-6"/>',
@@ -39,10 +41,11 @@ const money = cents => (cents % 100 ? currencyWithCents : currency).format(cents
 const rawMoney = cents => String(cents / 100);
 const number = value => new Intl.NumberFormat('es-CO', { maximumFractionDigits: 2 }).format(value);
 const dateLabel = date => new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(date.length === 10 ? `${date}T12:00:00` : date));
-const normalized = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('es').trim();
+const monthFormatter = new Intl.DateTimeFormat('es-CO', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const initialDraft = () => ({ quantity: '1', gramsPerUnit: '', waxPricePerKg: '', transport: '', dye: '', fragrance: '', wick: '', molds: '', salePerUnit: '' });
 let orders = [], locked = false, snapshot = null, search = '', filter = 'todos', calcDraft = initialDraft(), toastTimer, deferredInstall;
 let orderFormContext = null, importedOrders = null, modalSnapshot = null;
+let displayedMonth = dateKey().slice(0, 7), selectedDate = '';
 
 try {
   snapshot = localStorage.getItem(STORAGE_KEY);
@@ -86,47 +89,91 @@ function totalValues() {
   return orders.reduce((sum, order) => ({ revenue: sum.revenue + order.totalPrice, profit: sum.profit + orderTotals(order).profit }), { revenue: 0, profit: 0 });
 }
 function heading(title, eyebrow, copy, actions = '', extraClass = '') {
-  return `<div class="page-heading ${extraClass}"><div><div class="eyebrow">${eyebrow}</div><h1>${title}</h1><p>${copy}</p></div>${actions ? `<div class="heading-actions">${actions}</div>` : ''}</div>`;
-}
-function heroArt() {
-  return `<svg class="hero-art" viewBox="0 0 260 190" aria-hidden="true"><ellipse cx="143" cy="178" rx="101" ry="10" fill="#d5c7de" opacity=".5"/><path d="M226 174c-1-31 14-56 9-82" fill="none" stroke="#a9a489" stroke-width="1.5"/><path d="M229 148c-19-5-27-17-25-27 15 0 25 14 25 27m5-23c15-7 21-17 18-25-12 2-19 13-18 25m2-26c-13-6-17-17-13-23 10 4 14 13 13 23" fill="#b7b39d"/><rect x="64" y="96" width="65" height="79" rx="7" fill="#c39e8e"/><path d="M64 103h65v13c-7 3-8-7-14-3s-6 12-14 5-9 0-16-5-12 8-21 0Z" fill="#d6b4a4"/><ellipse cx="96.5" cy="97" rx="32.5" ry="7" fill="#ead1be"/><path d="M97 97V81" stroke="#856d5c" stroke-width="2"/><path d="M97 83c-16-3-12-15 0-27 3 10 17 22 0 27" fill="#d7ac73"/><path d="M98 80c-6-2-5-8 0-14 2 5 6 11 0 14" fill="#f8e5b7"/><rect x="137" y="65" width="64" height="111" rx="6" fill="#f3e5d1"/><path d="M137 73h64v22c-6 1-8-9-13-3s-8-4-13 1-10-1-13-6-7 3-10-1-9-4-15-3Z" fill="#e4cdb0"/><ellipse cx="169" cy="66" rx="32" ry="7" fill="#fbf1df"/><path d="M169 67V49" stroke="#a78a69" stroke-width="2"/><path d="M170 52c-20-4-12-21-1-37 6 15 21 32 1 37" fill="#d6ac71"/><path d="M170 47c-8-3-4-12 0-18 4 7 8 15 0 18" fill="#f7dfac"/><rect x="154" y="112" width="30" height="37" rx="1" fill="#fffaf1" opacity=".85"/><path d="M162 122h14m-14 5h14m-11 5h8" stroke="#c5b497" stroke-width="1"/><path d="m52 66 2-6 2 6 6 2-6 2-2 6-2-6-6-2 6-2m158-34 1-4 2 4 4 2-4 1-2 4-1-4-4-1 4-2" fill="#b5a3bf"/><circle cx="40" cy="105" r="2" fill="#b7a3be"/></svg>`;
+  return `<div class="page-heading ${extraClass}"><div>${eyebrow ? `<div class="eyebrow">${eyebrow}</div>` : ''}<h1>${title}</h1><p>${copy}</p></div>${actions ? `<div class="heading-actions">${actions}</div>` : ''}</div>`;
 }
 
 function renderOrders() {
   const totals = totalValues();
   const active = orders.filter(order => order.status !== 'completado').length;
-  main.innerHTML = `${heading('Mis pedidos', 'CADA PEDIDO, UNA NUEVA CHISPA', 'Todo lo que estás creando, en un solo lugar.', `<button class="button primary" data-action="new-order">${icon('plus')}Nuevo pedido</button>`)}
+  main.innerHTML = `${heading('Mis pedidos', '', 'Consulta y organiza las órdenes de tu taller.', `<button class="button primary" data-action="new-order">${icon('plus')}Nuevo pedido</button>`, 'list-heading')}
     <section class="stats" aria-label="Resumen de todos los pedidos">
       <div class="stat"><div><span class="stat-label">Pedidos activos</span><strong class="stat-value">${active}</strong><small>${orders.length} pedido${orders.length === 1 ? '' : 's'} en total</small></div><span class="stat-icon">${icon('orders')}</span></div>
       <div class="stat"><div><span class="stat-label">Ventas previstas</span><strong class="stat-value">${money(totals.revenue)}</strong><small>Valor de todos los pedidos</small></div><span class="stat-icon">${icon('wallet')}</span></div>
       <div class="stat"><div><span class="stat-label">Ganancia prevista</span><strong class="stat-value ${profitClass(totals.profit)}">${money(totals.profit)}</strong><small>Ventas menos costos registrados</small></div><span class="stat-icon">${icon('trend')}</span></div>
     </section>
-    <section class="hero"><div><div class="eyebrow">DE TU TALENTO A TUS CUENTAS</div><h2>Que tus ideas brillen.<br>Y tus números también.</h2><p>Calcula lo que cuesta crear y ponle un precio<br class="desktop-break"> que valore tu trabajo.</p><a class="button ghost" href="#costos">Calcular un nuevo lote ${icon('arrow')}</a></div>${heroArt()}</section>
-    <section class="list-section" aria-label="Lista de pedidos"><div class="section-heading"><h2>Tu mesa de trabajo</h2><small id="result-count"></small></div>
-      <div class="list-tools"><label class="search">${icon('search')}<input id="order-search" type="search" placeholder="Buscar por nombre del cliente" aria-label="Buscar por nombre del cliente" value="${escapeHTML(search)}"></label>
+    <section class="list-section" aria-label="Lista de pedidos"><div class="section-heading"><h2>Listado de órdenes</h2><small id="result-count" role="status"></small></div>
+      <div class="list-tools"><label class="search">${icon('search')}<input id="order-search" type="search" placeholder="Buscar cliente o referencia" aria-label="Buscar por nombre del cliente o referencia de la vela" value="${escapeHTML(search)}"></label>
       <div class="filters" aria-label="Filtrar por estado">${[['todos', 'Todos'], ...Object.entries(STATUS_LABELS)].map(([key, label]) => `<button class="filter ${filter === key ? 'active' : ''}" data-action="filter" data-filter="${key}" aria-pressed="${filter === key}">${label}</button>`).join('')}</div></div>
-      <div class="table-head" aria-hidden="true"><span>Cliente / pedido</span><span>Estado</span><span class="cost-column">Costo</span><span>Ganancia</span><span></span></div>
+      <div class="table-head" aria-hidden="true"><span>Cliente / referencia / entrega</span><span>Estado</span><span class="cost-column">Costo</span><span>Ganancia</span><span></span></div>
       <div id="order-list"></div><div class="list-bottom"><span id="list-count"></span><span>Todos los valores en COP</span></div></section>
     <div class="tip-line">${icon('shield')}Tus pedidos se guardan en este dispositivo. Haz un respaldo para conservarlos.</div>`;
   updateOrderList();
 }
 
 function updateOrderList() {
-  const query = normalized(search);
-  const visible = orders.filter(order => (!query || normalized(order.client).includes(query)) && (filter === 'todos' || order.status === filter)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const visible = orders.filter(order => (filter === 'todos' || order.status === filter) && matchesOrder(order, search))
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   $('#result-count').textContent = `${visible.length} pedido${visible.length === 1 ? '' : 's'}`;
   $('#list-count').textContent = `${visible.length} de ${orders.length} pedidos`;
   $('#order-list').innerHTML = visible.length ? visible.map(order => {
     const totals = orderTotals(order);
     const initials = order.client.trim().split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toLocaleUpperCase('es');
-    return `<a class="order-row" href="#pedido/${encodeURIComponent(order.id)}" aria-label="Abrir pedido de ${escapeHTML(order.client)}. ${STATUS_LABELS[order.status]}">
-      <span class="order-client"><span class="client-avatar" aria-hidden="true">${escapeHTML(initials)}</span><span class="client-text"><strong>${escapeHTML(order.client)}</strong><small>${escapeHTML(order.description || `${order.quantity} vela${order.quantity === 1 ? '' : 's'}`)}</small></span></span>
+    const candle = [order.reference, order.description].filter(Boolean).join(' · ') || `${order.quantity} vela${order.quantity === 1 ? '' : 's'}`;
+    return `<a class="order-row" href="#pedido/${encodeURIComponent(order.id)}">
+      <span class="order-client"><span class="client-avatar" aria-hidden="true">${escapeHTML(initials)}</span><span class="client-text"><strong>${escapeHTML(order.client)}</strong><small>${escapeHTML(candle)}</small><small>${order.dueDate ? `Entrega ${dateLabel(order.dueDate)}` : 'Sin fecha de entrega'}</small></span></span>
       <span class="status-column">${statusBadge(order.status)}</span><span class="row-money cost-column">${money(totals.cost)}</span><span class="row-money profit-column ${profitClass(totals.profit)}">${money(totals.profit)}</span><span class="row-arrow" aria-hidden="true">›</span></a>`;
-  }).join('') : `<div class="empty-state"><span class="empty-icon">${icon(orders.length ? 'search' : 'candle')}</span><h3>${orders.length ? 'No encontramos pedidos' : 'Aquí comienza algo bonito'}</h3><p>${orders.length ? 'Prueba con otro nombre o cambia el filtro de estado.' : 'Crea tu primer pedido y lleva cada costo, cada detalle y cada ganancia con calma.'}</p>${orders.length ? '<button class="button secondary" data-action="clear-search">Ver todos los pedidos</button>' : `<button class="button secondary" data-action="new-order">${icon('plus')}Crear mi primer pedido</button>`}</div>`;
+  }).join('') : `<div class="empty-state"><span class="empty-icon">${icon(orders.length ? 'search' : 'candle')}</span><h3>${orders.length ? 'No encontramos pedidos' : 'Todavía no hay pedidos'}</h3><p>${orders.length ? 'Prueba con otro nombre o referencia, o cambia el filtro de estado.' : 'Crea un pedido para registrar el cliente y la fecha de entrega.'}</p>${orders.length ? '<button class="button secondary" data-action="clear-search">Ver todos los pedidos</button>' : `<button class="button secondary" data-action="new-order">${icon('plus')}Crear mi primer pedido</button>`}</div>`;
   document.querySelectorAll('[data-action="filter"]').forEach(button => {
     button.classList.toggle('active', button.dataset.filter === filter);
     button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
   });
+}
+
+function agendaOrders(items, showDate) {
+  return `<ul class="agenda-list">${items.map(order => `
+    <li><a href="#pedido/${encodeURIComponent(order.id)}" class="agenda-order">
+      <span><strong>${escapeHTML(order.client)}</strong><small>${escapeHTML(order.reference || order.description || `${number(order.quantity)} vela${order.quantity === 1 ? '' : 's'}`)}${showDate ? ` · ${dateLabel(order.dueDate)}` : ''}</small></span>
+      ${statusBadge(order.status)}
+    </a></li>`).join('')}</ul>`;
+}
+
+function renderCalendar() {
+  const today = dateKey();
+  const days = calendarMonth(orders, displayedMonth);
+  const monthName = monthFormatter.format(new Date(`${displayedMonth}-01T00:00:00Z`));
+  const scheduled = days.filter(day => day && (!selectedDate || day.date === selectedDate)).flatMap(day => day.orders);
+  const undated = orders.filter(order => !order.dueDate);
+  const dayNames = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+
+  main.innerHTML = `${heading('Calendario', '', 'Consulta los pedidos por fecha de entrega.', `<button class="button primary" data-action="new-order" data-date="${selectedDate}">${icon('plus')}Nuevo pedido</button>`, 'calendar-heading')}
+    <div class="calendar-layout">
+      <section class="panel calendar-panel" aria-labelledby="calendar-month">
+        <div class="calendar-controls">
+          <button type="button" class="icon-button" data-action="calendar-month" data-offset="-1" aria-label="Mes anterior" aria-describedby="calendar-month">${icon('back')}</button>
+          <h2 id="calendar-month">${monthName}</h2>
+          <button type="button" class="icon-button" data-action="calendar-month" data-offset="1" aria-label="Mes siguiente" aria-describedby="calendar-month">${icon('arrow')}</button>
+        </div>
+        <div class="calendar-grid">
+          ${dayNames.map(day => `<span class="calendar-weekday" aria-hidden="true">${day}</span>`).join('')}
+          ${days.map(day => {
+            if (!day) return '<span aria-hidden="true"></span>';
+            const count = day.orders.length;
+            return `<button type="button" class="calendar-day" data-action="calendar-day" data-date="${day.date}" aria-pressed="${day.date === selectedDate}" ${day.date === today ? 'aria-current="date"' : ''} aria-label="${dateLabel(day.date)}, ${count} pedido${count === 1 ? '' : 's'}">
+              <span>${Number(day.date.slice(-2))}</span><small aria-hidden="true">${count || '&nbsp;'}</small></button>`;
+          }).join('')}
+        </div>
+        <p class="calendar-hint">Toca un día para ver sus pedidos. El número de abajo indica cuántos hay.</p>
+        <button type="button" class="button secondary" data-action="calendar-today">Hoy</button>
+      </section>
+      <div>
+        <section class="panel calendar-agenda" aria-labelledby="agenda-title">
+          <div class="agenda-heading"><h2 id="agenda-title" tabindex="-1">${selectedDate ? dateLabel(selectedDate) : 'Entregas del mes'}</h2>
+          ${selectedDate ? '<button type="button" class="button ghost" data-action="calendar-all">Ver todo el mes</button>' : ''}</div>
+          ${scheduled.length ? agendaOrders(scheduled, !selectedDate) : '<p class="muted">No hay entregas programadas para este período.</p>'}
+        </section>
+        ${undated.length ? `<details class="panel agenda-undated"><summary>Sin fecha de entrega · ${undated.length}</summary>${agendaOrders(undated, false)}</details>` : ''}
+      </div>
+    </div>`;
 }
 
 function numericField(name, label, value, unit = 'COP', hint = '', placeholder = '0', required = false) {
@@ -166,11 +213,12 @@ function updateEstimate() {
   try { estimate = currentEstimate(); } catch (error) { message = error.message; }
   const result = $('#estimate-result');
   if (!result) return;
+  const hasSalePrice = estimate && calcDraft.salePerUnit.trim() !== '';
   result.innerHTML = `<div class="eyebrow">LAS CUENTAS, CLARAS</div><h2>Tu lote en números</h2><div class="big-total">${money(estimate?.totalCost || 0)}</div><p class="per-unit">${estimate ? `${money(estimate.unitCost)} por vela · ${number(estimate.quantity)} unidades` : 'Completa el gramaje y la cantidad para empezar'}</p><div class="divider"></div>
     ${estimate ? estimate.costs.map(item => `<div class="summary-row"><span>${item.label}</span><strong>${money(item.amount)}</strong></div>`).join('') : '<p class="summary-note">Añade los materiales que usarás.<br>Nosotros hacemos las cuentas.</p>'}
-    <div class="divider"></div><div class="summary-row"><span>Venta del lote</span><strong>${money(estimate?.revenue || 0)}</strong></div><div class="summary-row highlight"><span>Ganancia estimada</span><strong class="${profitClass(estimate?.profit || 0)}">${money(estimate?.profit || 0)}</strong></div>
-    ${estimate ? `<p class="per-unit">${marginLabel(estimate.margin)}</p>` : ''}
-    ${estimate?.profit < 0 ? '<p class="negative-hint">Con este precio, el lote genera pérdida. Revisa el precio de venta o los costos.</p>' : ''}
+    <div class="divider"></div><div class="summary-row"><span>Venta del lote</span><strong>${hasSalePrice ? money(estimate.revenue) : '—'}</strong></div><div class="summary-row highlight"><span>Ganancia estimada</span><strong class="${hasSalePrice ? profitClass(estimate.profit) : ''}">${hasSalePrice ? money(estimate.profit) : '—'}</strong></div>
+    ${estimate ? `<p class="per-unit">${hasSalePrice ? marginLabel(estimate.margin) : 'Escribe un precio de venta para estimar la ganancia.'}</p>` : ''}
+    ${hasSalePrice && estimate.profit < 0 ? '<p class="negative-hint">Con este precio, el lote genera pérdida. Revisa el precio de venta o los costos.</p>' : ''}
     <button class="button primary" data-action="estimate-order" ${estimate ? '' : 'disabled'}>${icon('plus')}Crear pedido con este cálculo</button><p class="summary-note">Los costos pasan al pedido.<br>Podrás ajustarlos cuando lo necesites.</p>
     ${message ? `<p class="inline-message">${escapeHTML(message)}</p>` : ''}`;
 }
@@ -185,7 +233,7 @@ function renderDetail(order) {
   main.innerHTML = `<a href="#pedidos" class="back-link">${icon('back')}Volver a mis pedidos</a>
     ${heading(escapeHTML(order.client), 'LOS DETALLES HACEN LA DIFERENCIA', escapeHTML(order.description || `${order.quantity} vela${order.quantity === 1 ? '' : 's'} hechas con cariño`), `<button class="button secondary" data-action="edit-order">${icon('edit')}Editar pedido</button>`, 'detail-heading detail-title')}
     <div class="detail-grid"><div><section class="panel"><div class="panel-heading"><h2>Así va este pedido</h2>${statusBadge(order.status)}</div>
-      <div class="order-meta"><span>${number(order.quantity)} vela${order.quantity === 1 ? '' : 's'}</span><span>Creado ${dateLabel(order.createdAt)}</span>${order.dueDate ? `<span class="date-chip">Entrega ${dateLabel(order.dueDate)}</span>` : ''}</div>
+      <div class="order-meta">${order.reference ? `<span>Ref. ${escapeHTML(order.reference)}</span>` : ''}<span>${number(order.quantity)} vela${order.quantity === 1 ? '' : 's'}</span><span>Creado ${dateLabel(order.createdAt)}</span><span class="date-chip">${order.dueDate ? `Entrega ${dateLabel(order.dueDate)}` : 'Sin fecha de entrega'}</span></div>
       <div class="status-control"><span>Estado actual · toca para cambiar</span><div class="status-steps" aria-label="Estado del pedido">${Object.entries(STATUS_LABELS).map(([key, label]) => `<button data-action="status" data-status="${key}" class="${key === order.status ? 'active' : ''}" aria-pressed="${key === order.status}">${label}</button>`).join('')}</div></div>
       <div class="save-indicator">${icon('check')}Guardado en este dispositivo</div></section>
       <section class="panel"><div class="panel-heading"><h2>Costos de ejecución</h2><small>${order.costs.length} concepto${order.costs.length === 1 ? '' : 's'}</small></div>
@@ -201,15 +249,17 @@ function renderDetail(order) {
 }
 
 function render() {
-  const isCalc = location.hash === '#costos';
-  $('#breadcrumb').textContent = isCalc ? 'Calculadora de costos' : location.hash.startsWith('#pedido/') ? 'Detalle del pedido' : 'Pedidos';
+  const section = ['#costos', '#calendario'].includes(location.hash) ? location.hash.slice(1) : 'pedidos';
+  $('#breadcrumb').textContent = section === 'costos' ? 'Calculadora de costos'
+    : section === 'calendario' ? 'Calendario' : location.hash.startsWith('#pedido/') ? 'Detalle del pedido' : 'Pedidos';
   document.querySelectorAll('[data-nav]').forEach(el => {
-    const active = el.dataset.nav === (isCalc ? 'costos' : 'pedidos');
+    const active = el.dataset.nav === section;
     el.classList.toggle('active', active);
     if (active) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current');
   });
   $('#nav-count').textContent = String(orders.length);
-  if (isCalc) renderCalculator();
+  if (section === 'costos') renderCalculator();
+  else if (section === 'calendario') renderCalendar();
   else if (location.hash.startsWith('#pedido/')) {
     const order = selectedOrder();
     if (order) renderDetail(order);
@@ -223,12 +273,13 @@ function openModal(title, content) {
   if (!modal.open) modal.showModal();
 }
 function closeModal() { modal.close(); orderFormContext = null; importedOrders = null; }
-function orderForm(existing = null, estimate = null) {
+function orderForm(existing = null, estimate = null, dueDate = '') {
   orderFormContext = { existing, estimate };
-  const order = existing || { client: '', description: '', quantity: estimate?.quantity || 1, totalPrice: estimate?.revenue || 0, status: 'cotizando', dueDate: '', notes: '' };
+  const order = existing || { client: '', reference: '', description: '', quantity: estimate?.quantity || 1, totalPrice: estimate?.revenue || 0, status: 'cotizando', dueDate, notes: '' };
   openModal(existing ? 'Editar pedido' : 'Una nueva creación', `<p class="modal-lead">${estimate ? 'Ya llevamos los ingredientes y sus costos. Solo faltan los detalles de tu cliente.' : 'Empieza por los detalles. Puedes añadir los costos de fabricación después.'}</p>
     <form id="order-form"><div class="form-grid">
       <label class="field full"><span>Nombre del cliente *</span><input name="client" value="${escapeHTML(order.client)}" maxlength="100" autocomplete="name" placeholder="¿Para quién vas a crear?" required></label>
+      <label class="field full"><span>Referencia de la vela</span><input name="reference" value="${escapeHTML(order.reference)}" maxlength="100" placeholder="Ej. LAV-120 o Lavanda 120 g"></label>
       <label class="field full"><span>Descripción del pedido</span><input name="description" value="${escapeHTML(order.description)}" maxlength="200" placeholder="Ej. Velas de lavanda para un cumpleaños"></label>
       <label class="field"><span>Cantidad de velas *</span><input name="quantity" type="text" inputmode="numeric" value="${order.quantity}" maxlength="6" required></label>
       <label class="field"><span>Venta total del pedido (COP)</span><input name="totalPrice" type="text" inputmode="decimal" value="${rawMoney(order.totalPrice)}" maxlength="20" required><small>Sin puntos de miles. No es el precio por vela.</small></label>
@@ -247,7 +298,7 @@ function backupModal() {
     <div class="backup-option"><h3>Guarda una copia de tus pedidos</h3><p>Descarga un archivo y guárdalo en Archivos o en tu Drive. Incluye clientes, costos y notas.</p><button class="button secondary" data-action="export" ${locked ? 'disabled' : ''}>${icon('download')}Exportar respaldo · ${orders.length} pedidos</button>${locked ? `<button class="button secondary" data-action="export-raw">${icon('download')}Descargar datos originales</button>` : ''}</div>
     <div class="backup-option"><h3>Restaurar un respaldo</h3><p>Elige un archivo de Velitas. Podrás revisar cuántos pedidos contiene antes de reemplazar los actuales.</p><label class="field"><span>Archivo de respaldo (.json)</span><input class="file-input" id="backup-file" type="file" accept=".json,application/json"></label><p id="backup-error" class="inline-message form-error" role="alert"></p></div>
     <div class="backup-option"><h3>Instala Velitas en tu iPhone</h3><ol class="install-steps"><li>Abre este enlace en <strong>Safari</strong>.</li><li>Toca <strong>Compartir</strong> y <strong>Agregar a pantalla de inicio</strong>.</li><li>Abre Velitas desde su icono y crea allí tus pedidos.</li></ol><p id="offline-status">${offlineMessage()}</p>${deferredInstall ? '<button class="button secondary" data-action="install">Instalar en este dispositivo</button>' : ''}</div>
-    <p class="backup-warning">Haz una copia antes de cambiar de teléfono, borrar los datos del navegador o cambiar de dirección web. Safari y el icono instalado pueden tener almacenamiento separado. No hay sincronización automática.</p><p class="summary-note">Velitas 1.1.0 · Valores en pesos colombianos (COP)</p>`);
+    <p class="backup-warning">Haz una copia antes de cambiar de teléfono, borrar los datos del navegador o cambiar de dirección web. Safari y el icono instalado pueden tener almacenamiento separado. No hay sincronización automática.</p><p class="summary-note">Velitas 1.2.0 · Valores en pesos colombianos (COP)</p>`);
 }
 function offlineMessage() { return navigator.serviceWorker?.controller ? 'Disponible sin conexión en este dispositivo.' : 'La descarga para uso sin conexión se completa al cargar la app. Si es la primera visita, vuelve a abrirla con internet.'; }
 function download(text, filename) {
@@ -257,7 +308,6 @@ function download(text, filename) {
   document.body.append(anchor); anchor.click(); anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
-function today() { return new Date().toLocaleDateString('en-CA'); }
 
 document.addEventListener('click', async event => {
   if (event.target.closest('.skip-link')) {
@@ -269,7 +319,23 @@ document.addEventListener('click', async event => {
   try {
     const order = selectedOrder();
     switch (action) {
-      case 'new-order': orderForm(); break;
+      case 'new-order': orderForm(null, null, target.dataset.date); break;
+      case 'calendar-month':
+        displayedMonth = moveMonth(displayedMonth, Number(target.dataset.offset));
+        selectedDate = ''; renderCalendar();
+        $(`[data-action="calendar-month"][data-offset="${target.dataset.offset}"]`).focus();
+        break;
+      case 'calendar-day':
+        selectedDate = target.dataset.date; renderCalendar();
+        $(`.calendar-day[data-date="${selectedDate}"]`).focus();
+        break;
+      case 'calendar-today':
+        selectedDate = dateKey(); displayedMonth = selectedDate.slice(0, 7); renderCalendar();
+        $('.calendar-day[aria-current="date"]').focus();
+        break;
+      case 'calendar-all':
+        selectedDate = ''; renderCalendar(); $('#agenda-title').focus();
+        break;
       case 'close-modal': closeModal(); break;
       case 'filter': filter = target.dataset.filter; updateOrderList(); break;
       case 'clear-search': search = ''; filter = 'todos'; renderOrders(); $('#order-search').focus(); break;
@@ -315,11 +381,11 @@ document.addEventListener('click', async event => {
       case 'confirm-delete':
         persist(orders.filter(item => item.id !== modal.dataset.orderId)); closeModal(); location.hash = '#pedidos'; render(); toast('Pedido eliminado.'); break;
       case 'backup': backupModal(); break;
-      case 'export': download(exportBackup(orders), `velitas-respaldo-${today()}.json`); toast('Respaldo preparado. Guárdalo en Archivos.'); break;
+      case 'export': download(exportBackup(orders), `velitas-respaldo-${dateKey()}.json`); toast('Respaldo preparado. Guárdalo en Archivos.'); break;
       case 'export-raw': {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (!raw) throw new Error('No hay datos originales disponibles para descargar.');
-        download(raw, `velitas-datos-originales-${today()}.json`); break;
+        download(raw, `velitas-datos-originales-${dateKey()}.json`); break;
       }
       case 'confirm-import':
         if (importedOrders) { persist(importedOrders, true); closeModal(); location.hash = '#pedidos'; render(); toast('Respaldo restaurado.'); }
@@ -350,7 +416,7 @@ document.addEventListener('submit', event => {
     if (form.id === 'order-form') {
       const { existing, estimate } = orderFormContext;
       const order = validateOrder({ id: existing?.id || crypto.randomUUID(), client: data.client,
-        description: data.description, quantity: parseNumber(data.quantity, 'Cantidad', { integer: true, positive: true }),
+        reference: data.reference, description: data.description, quantity: parseNumber(data.quantity, 'Cantidad', { integer: true, positive: true }),
         status: data.status, totalPrice: moneyToCents(data.totalPrice, 'Venta total'), costs: existing?.costs || estimate?.costs.map(cost => ({ ...cost, id: crypto.randomUUID() })) || [],
         createdAt: existing?.createdAt || new Date().toISOString(), dueDate: data.dueDate, notes: data.notes });
       persist(existing ? orders.map(item => item.id === order.id ? order : item) : [...orders, order]);
@@ -379,7 +445,7 @@ document.addEventListener('change', async event => {
   const file = event.target.files?.[0];
   if (!file) return;
   try {
-    if (file.size > 5 * 1024 * 1024) throw new Error('El archivo supera el máximo de 5 MB.');
+    if (file.size > MAX_BACKUP_BYTES) throw new Error(`El archivo supera el máximo de ${MAX_BACKUP_BYTES / 1024 ** 2} MiB.`);
     const next = importBackup(await file.text());
     importedOrders = next;
     confirmation('Restaurar tus pedidos', `El respaldo contiene <strong>${next.length} pedido${next.length === 1 ? '' : 's'}</strong>. Reemplazará los <strong>${orders.length} pedidos actuales</strong> de este dispositivo. Exporta antes una copia si quieres conservarlos.`, 'confirm-import', 'Reemplazar y restaurar', true);

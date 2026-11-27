@@ -1,6 +1,11 @@
 import { orderTotals, validateOrder } from './domain.js';
 
 export const STORAGE_KEY = 'velitas.orders.v1';
+export const MAX_BACKUP_BYTES = 16 * 1024 * 1024;
+
+function exceedsBackupLimit(text) {
+  return text.length > MAX_BACKUP_BYTES || new TextEncoder().encode(text).byteLength > MAX_BACKUP_BYTES;
+}
 
 function validateOrders(value) {
   if (!Array.isArray(value) || value.length > 10_000) throw new Error('La lista de pedidos no es válida.');
@@ -36,13 +41,15 @@ export function saveOrders(orders, storage = localStorage) {
 }
 
 export function exportBackup(orders) {
-  return JSON.stringify({ app: 'velitas', version: 1, exportedAt: new Date().toISOString(),
-    orders: validateOrders(orders) }, null, 2);
+  const text = JSON.stringify({ app: 'velitas', version: 1, exportedAt: new Date().toISOString(),
+    orders: validateOrders(orders) });
+  if (exceedsBackupLimit(text)) throw new Error('El respaldo supera el límite de exportación de 16 MiB.');
+  return text;
 }
 
 export function importBackup(text) {
-  if (typeof text !== 'string' || new TextEncoder().encode(text).byteLength > 5 * 1024 * 1024) {
-    throw new Error('El respaldo debe ser un archivo de texto de máximo 5 MB.');
+  if (typeof text !== 'string' || exceedsBackupLimit(text)) {
+    throw new Error('El respaldo debe ser un archivo de texto de máximo 16 MiB.');
   }
   let data;
   try { data = JSON.parse(text); } catch { throw new Error('El archivo no contiene un respaldo JSON válido.'); }
